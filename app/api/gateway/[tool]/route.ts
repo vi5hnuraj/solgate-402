@@ -134,7 +134,7 @@ export async function POST(request: Request, { params }: Params) {
     const upstream = await fetch('https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM', {
       method: 'POST',
       headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY!, 'content-type': 'application/json', accept: 'audio/mpeg' },
-      body: JSON.stringify({ text: input, model_id: 'eleven_turbo_v2_5', output_format: 'mp3_44100_128' }),
+      body: JSON.stringify({ text: input, model_id: 'eleven_flash_v2_5', output_format: 'mp3_44100_128' }),
       signal: AbortSignal.timeout(30_000),
     })
     if (!upstream.ok) throw new Error(`ElevenLabs returned ${upstream.status}.`)
