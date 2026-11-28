@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { claimPaymentSignature, logGatewayEvent } from '@/lib/supabase'
-import { DEVNET_USDC_MINT, verifySolanaPayment, getSolanaExplorerUrl } from '@/lib/solana'
+import { DEVNET_USDC_MINT, verifySolanaPayment, verifySolanaUsdcPayment, getSolanaExplorerUrl } from '@/lib/solana'
 
 export const runtime = 'nodejs'
 const HARD_POLICY_LIMIT = Math.min(0.05, Math.max(0.001, Number(process.env.SOLGATE_MAX_SPEND_PER_CALL ?? 0.05)))
@@ -53,7 +53,9 @@ export async function POST(request: Request, { params }: Params) {
     )
   }
 
-  const payment = await verifySolanaPayment(signature, merchantWallet, amount)
+  const payment = request.headers.get('x-payment-asset') === 'usdc'
+    ? await verifySolanaUsdcPayment(signature, merchantWallet, amount)
+    : await verifySolanaPayment(signature, merchantWallet, amount)
   if (!payment.valid) {
     await logGatewayEvent({ endpoint: tool, payer_wallet: payment.payer || null, amount_usdc: amount, tx_signature: null, status: 'PAYMENT_INVALID', latency_ms: Date.now() - startedAt, reason: payment.error ?? 'Payment verification failed.' })
     return NextResponse.json({ error: payment.error ?? 'Payment verification failed.' }, { status: 402 })

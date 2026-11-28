@@ -13,7 +13,7 @@ const step = (trace: TraceStep[], title: string, detail: string, state: TraceSte
 
 export async function POST(request: Request) {
   const trace: TraceStep[] = []
-  let payload: { tool?: unknown; input?: unknown; maxBudgetUsdc?: unknown }
+  let payload: { tool?: unknown; input?: unknown; maxBudgetUsdc?: unknown; requireUsdc?: unknown }
   try {
     payload = await request.json()
   } catch {
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
 
   let signature: string
   try {
-    signature = await sendAgentPayment(invoice, String(initial.recipient))
+    signature = await sendAgentPayment(invoice, String(initial.recipient), { requireUsdc: payload.requireUsdc === true })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Payment could not be signed.'
     step(trace, 'Payment not sent', message, 'blocked')
@@ -59,7 +59,7 @@ export async function POST(request: Request) {
   const explorerUrl = getSolanaExplorerUrl(signature)
   step(trace, 'Solana transaction confirmed', signature)
   const paidResponse = await gatewayPost(new Request(`http://solgate.local/api/gateway/${tool}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-payment-signature': signature }, body: JSON.stringify({ input }),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-payment-signature': signature, ...(payload.requireUsdc === true ? { 'x-payment-asset': 'usdc' } : {}) }, body: JSON.stringify({ input }),
   }), { params: Promise.resolve({ tool }) })
   const result = await paidResponse.json().catch(() => ({}))
   step(trace, paidResponse.ok ? 'Gateway returned 200 OK' : 'Paid request returned an error', paidResponse.ok ? 'Provider execution completed.' : result.error ?? `HTTP ${paidResponse.status}.`, paidResponse.ok ? 'complete' : 'blocked')

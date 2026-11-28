@@ -75,7 +75,32 @@ export async function verifySolanaPayment(signature: string, expectedRecipient: 
   return result
 }
 
-export async function sendAgentPayment(amountUsdc: number, merchant: string) {
+export async function verifySolanaUsdcPayment(signature: string, expectedRecipient: string, minAmountUsdc: number) {
+  const verified = await verifySolanaPayment(signature, expectedRecipient, minAmountUsdc)
+  if (!verified.valid) return verified
+
+  try {
+    const transaction = await connection.getParsedTransaction(signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 })
+    if (!transaction?.meta || transaction.meta.err) throw new Error('Transaction is not confirmed or failed on-chain.')
+    const recipient = new PublicKey(expectedRecipient).toBase58()
+    const preBalances = transaction.meta.preTokenBalances ?? []
+    const received = (transaction.meta.postTokenBalances ?? [])
+      .filter((balance) => balance.mint === DEVNET_USDC_MINT && balance.owner === recipient)
+      .reduce((total, balance) => {
+        const before = preBalances.find((item) => item.accountIndex === balance.accountIndex && item.mint === DEVNET_USDC_MINT)
+        const delta = BigInt(balance.uiTokenAmount.amount) - BigInt(before?.uiTokenAmount.amount ?? '0')
+        return total + (delta > BigInt(0) ? delta : BigInt(0))
+      }, BigInt(0))
+    if (received < BigInt(Math.ceil(minAmountUsdc * 1_000_000))) {
+      throw new Error('A matching Devnet USDC token transfer to the merchant wallet is required.')
+    }
+    return verified
+  } catch (error) {
+    return { ...verified, valid: false, error: error instanceof Error ? error.message : 'Unable to verify Devnet USDC settlement.' }
+  }
+}
+
+export async function sendAgentPayment(amountUsdc: number, merchant: string, options?: { requireUsdc?: boolean }) {
   const encodedKey = process.env.AGENT_PRIVATE_KEY
   if (!encodedKey) throw new Error('Agent wallet is not configured. Add AGENT_PRIVATE_KEY to enable live Devnet payments.')
   if (!Number.isFinite(amountUsdc) || amountUsdc <= 0 || amountUsdc > 0.05) throw new Error('Agent payment exceeds the hard-coded $0.05 USDC transaction ceiling.')
@@ -94,7 +119,7 @@ export async function sendAgentPayment(amountUsdc: number, merchant: string) {
     return await sendAndConfirmTransaction(connection, tx, [wallet], { commitment: 'confirmed' })
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
-    if (!message.includes('No agent USDC token account')) throw error
+    if (!message.includes('No agent USDC token account') || options?.requireUsdc) throw error
     const tx = new Transaction().add(SystemProgram.transfer({
       fromPubkey: wallet.publicKey,
       toPubkey: recipient,

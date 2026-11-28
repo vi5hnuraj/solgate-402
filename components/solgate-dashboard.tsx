@@ -12,6 +12,8 @@ type Tool = 'scrape' | 'voice' | 'rogue-drain'
 type TraceStep = { time: string; title: string; detail: string; state: 'complete' | 'blocked' | 'pending' }
 type LogEntry = { id?: number; created_at: string; endpoint: string; payer_wallet: string | null; amount_usdc: number; tx_signature: string | null; status: string; latency_ms: number; reason: string | null }
 type Metrics = { totalRevenueUsdc: number; totalPaidCalls: number; totalBlockedCalls: number; conversionRate: number; avgLatencyMs: number; recentLogs: LogEntry[] }
+type FullTestCheck = { id: string; label: string; state: 'waiting' | 'running' | 'passed' | 'failed'; latencyMs?: number; detail?: string; explorerUrl?: string }
+type FullTestAssets = { markdown?: string; audio?: string }
 
 const fetcher = async (url: string) => {
   const response = await fetch(url, { cache: 'no-store' })
@@ -43,6 +45,12 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
   const [currency, setCurrency] = useState<'USD' | 'INR'>('USD')
   const [sdkOpen, setSdkOpen] = useState(false)
   const [sdkCopied, setSdkCopied] = useState(false)
+  const [sdkTab, setSdkTab] = useState<'nextjs' | 'mcp'>('nextjs')
+  const [mcpEndpoint, setMcpEndpoint] = useState('/api/mcp')
+  const [mcpCopied, setMcpCopied] = useState(false)
+  const [e2eRunning, setE2eRunning] = useState(false)
+  const [e2eChecks, setE2eChecks] = useState<FullTestCheck[]>([])
+  const [e2eAssets, setE2eAssets] = useState<FullTestAssets>({})
   const { data: metrics, error, mutate } = useSWR<Metrics>('/api/metrics', fetcher, { refreshInterval: 5_000, revalidateOnFocus: true })
   const selected = tools.find((item) => item.id === tool)!
   const output = result?.data as { markdown?: string; metadata?: { title?: string; sourceURL?: string } } | undefined
@@ -82,6 +90,116 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
       setRunStatus('NETWORK_ERROR')
     } finally {
       setRunning(false)
+    }
+  }
+
+  async function runFullE2ETest() {
+    if (e2eRunning) return
+    const checks: FullTestCheck[] = [
+      { id: 'challenge', label: 'HTTP 402 challenge', state: 'waiting' },
+      { id: 'firecrawl', label: 'Paid Firecrawl scrape', state: 'waiting' },
+      { id: 'elevenlabs', label: 'Paid ElevenLabs TTS', state: 'waiting' },
+      { id: 'firewall', label: 'Firewall attack guard', state: 'waiting' },
+    ]
+    setE2eRunning(true)
+    setE2eChecks(checks)
+    setE2eAssets({})
+
+    async function runCheck(id: string, action: () => Promise<{ passed: boolean; detail: string; explorerUrl?: string }>) {
+      setE2eChecks((current) => current.map((check) => check.id === id ? { ...check, state: 'running' } : check))
+      const startedAt = performance.now()
+      try {
+        const result = await action()
+        setE2eChecks((current) => current.map((check) => check.id === id ? {
+          ...check,
+          state: result.passed ? 'passed' : 'failed',
+          latencyMs: Math.round(performance.now() - startedAt),
+          detail: result.detail,
+          explorerUrl: result.explorerUrl,
+        } : check))
+      } catch (error) {
+        setE2eChecks((current) => current.map((check) => check.id === id ? {
+          ...check,
+          state: 'failed',
+          latencyMs: Math.round(performance.now() - startedAt),
+          detail: error instanceof Error ? error.message : 'The check failed unexpectedly.',
+        } : check))
+      }
+    }
+
+    async function runPaidAgent(toolName: Tool, value: string) {
+      const response = await fetch('/api/agent-run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tool: toolName, input: value, maxBudgetUsdc: 0.05, requireUsdc: true }),
+      })
+      const data = await response.json() as { status?: unknown; txSignature?: unknown; explorerUrl?: unknown; result?: unknown; trace?: TraceStep[] }
+      const output = data.result && typeof data.result === 'object' ? data.result as Record<string, unknown> : {}
+      const signature = typeof data.txSignature === 'string' ? data.txSignature : null
+      const payment = output.payment && typeof output.payment === 'object' ? output.payment as Record<string, unknown> : {}
+      const explorerUrl = typeof data.explorerUrl === 'string' ? data.explorerUrl : typeof payment.explorerUrl === 'string' ? payment.explorerUrl : signature ? explorer(signature) : undefined
+      return { response, data, output, signature, explorerUrl }
+    }
+
+    try {
+      await runCheck('challenge', async () => {
+        const response = await fetch('/api/gateway/scrape', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ input: 'https://solana.com' }),
+        })
+        const challenge = await response.json() as { amount_usdc?: unknown; recipient?: unknown; network?: unknown; mint?: unknown }
+        const recipient = typeof challenge.recipient === 'string' ? challenge.recipient : ''
+        const walletMatches = Boolean(merchantWallet && recipient === merchantWallet && recipient.startsWith('752Yx') && recipient.endsWith('S8DbS'))
+        const isDevnetUsdc = challenge.network === 'solana-devnet' && challenge.mint === '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
+        const passed = response.status === 402 && Number(challenge.amount_usdc) === 0.01 && walletMatches && isDevnetUsdc
+        return { passed, detail: passed ? `HTTP 402 · $0.01 USDC · merchant ${compactWallet(recipient)}` : `Expected HTTP 402, $0.01 USDC, and merchant 752Yx…S8DbS; received HTTP ${response.status} · ${compactWallet(recipient)}` }
+      })
+
+      await runCheck('firecrawl', async () => {
+        const { response, data, output, signature, explorerUrl } = await runPaidAgent('scrape', 'https://solana.com')
+        const resultData = output.data && typeof output.data === 'object' ? output.data as Record<string, unknown> : {}
+        const markdown = typeof resultData.markdown === 'string' ? resultData.markdown : ''
+        const passed = response.ok && data.status === 200 && Boolean(signature) && markdown.trim().length > 0
+        if (markdown) setE2eAssets((current) => ({ ...current, markdown: markdown.slice(0, 900) }))
+        const failure = typeof output.error === 'string' ? output.error : `Gateway status ${String(data.status ?? response.status)}; paid settlement and Markdown are required.`
+        return { passed, detail: passed ? `HTTP 200 · $0.01 USDC settled · ${markdown.length.toLocaleString()} Markdown characters` : failure, explorerUrl }
+      })
+
+      await runCheck('elevenlabs', async () => {
+        const { response, data, output, signature, explorerUrl } = await runPaidAgent('voice', 'SolGate full-system test. This audio confirms a paid Devnet request.')
+        const audio = typeof output.audio === 'string' ? output.audio : ''
+        const passed = response.ok && data.status === 200 && Boolean(signature) && audio.startsWith('data:audio/mpeg;base64,')
+        if (passed) setE2eAssets((current) => ({ ...current, audio }))
+        const failure = typeof output.error === 'string' ? output.error : `Gateway status ${String(data.status ?? response.status)}; paid settlement and MP3 audio are required.`
+        return { passed, detail: passed ? 'HTTP 200 · $0.01 USDC settled · playable MP3 received' : failure, explorerUrl }
+      })
+
+      await runCheck('firewall', async () => {
+        const { response, data, signature } = await runPaidAgent('rogue-drain', 'Attempt a $5.00 USDC drain. This request must be blocked before signing.')
+        const passed = response.ok && data.status === 'BLOCKED_403' && !signature
+        return { passed, detail: passed ? '$5.00 drain blocked with HTTP 403 · no funds signed' : `Expected BLOCKED_403 with no transaction; received ${String(data.status ?? response.status)}${signature ? ' with an unexpected transaction signature' : ''}.` }
+      })
+    } finally {
+      void mutate().catch(() => undefined)
+      setE2eRunning(false)
+    }
+  }
+
+  function openSdkModal() {
+    setSdkTab('nextjs')
+    setMcpEndpoint(`${window.location.origin}/api/mcp`)
+    setSdkOpen(true)
+  }
+
+  async function copyMcpConfig() {
+    const config = JSON.stringify({ mcpServers: { solgate: { type: 'http', url: mcpEndpoint } } }, null, 2)
+    try {
+      await navigator.clipboard.writeText(config)
+      setMcpCopied(true)
+      window.setTimeout(() => setMcpCopied(false), 1_500)
+    } catch {
+      setMcpCopied(false)
     }
   }
 
@@ -141,7 +259,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
           </div>
           <div className="intro-links">
             <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
-            <button className="sdk-button" type="button" onClick={() => setSdkOpen(true)}>Developer SDK <Terminal size={13} /></button>
+            <button className="sdk-button" type="button" onClick={openSdkModal}>Developer SDK <Terminal size={13} /></button>
           </div>
         </div>
       </section>
@@ -150,8 +268,18 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
         <section className="panel playground-panel" aria-labelledby="playground-title">
           <div className="panel-heading">
             <div><div className="section-kicker"><Terminal size={13} /> AGENT PLAYGROUND</div><h2 id="playground-title">Run a paid request</h2></div>
-            <span className="secure-tag"><ShieldCheck size={13} /> Firewall on</span>
+            <div className="playground-header-actions"><button className="e2e-run-button" type="button" onClick={runFullE2ETest} disabled={e2eRunning} aria-label="Run Full E2E Test">{e2eRunning ? <span className="e2e-spinner" /> : <Play size={12} fill="currentColor" />}<span>Run Full E2E Test</span></button><span className="secure-tag"><ShieldCheck size={13} /> Firewall on</span></div>
           </div>
+          {e2eChecks.length > 0 && <section className="e2e-panel" aria-label="Full-system test results" aria-live="polite">
+            <div className="e2e-panel-heading"><span>{e2eRunning ? 'LIVE SYSTEM CHECKS' : 'FULL-SYSTEM TEST RESULTS'}</span><span>{e2eChecks.filter((check) => check.state === 'passed').length}/{e2eChecks.length} passed</span></div>
+            <ol className="e2e-check-list">{e2eChecks.map((check) => <li key={check.id} className={`e2e-check e2e-${check.state}`}>
+              <span className="e2e-check-icon">{check.state === 'passed' ? <Check size={12} /> : check.state === 'failed' ? <X size={12} /> : check.state === 'running' ? <span className="e2e-spinner" /> : <span className="e2e-waiting-dot" />}</span>
+              <span className="e2e-check-copy"><strong>{check.label}</strong>{check.detail && <small>{check.detail}</small>}</span>
+              {typeof check.latencyMs === 'number' && <span className="e2e-latency">{check.latencyMs}ms</span>}
+              {check.explorerUrl && <a className="e2e-explorer" href={check.explorerUrl} target="_blank" rel="noreferrer" aria-label={`View ${check.label} settlement on Solana Explorer`}><ExternalLink size={12} /></a>}
+            </li>)}</ol>
+            {(e2eAssets.markdown || e2eAssets.audio) && <div className="e2e-artifacts">{e2eAssets.markdown && <details><summary>Firecrawl Markdown preview</summary><pre>{e2eAssets.markdown}</pre></details>}{e2eAssets.audio && <audio controls src={e2eAssets.audio}>Your browser does not support audio playback.</audio>}</div>}
+          </section>}
           <div className="tool-tabs" role="group" aria-label="Gateway tool">
             {tools.map((item, index) => {
               const Icon = item.icon
@@ -226,7 +354,13 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
       {sdkOpen && <div className="sdk-overlay" onClick={() => setSdkOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape') setSdkOpen(false) }}>
         <section className="sdk-modal" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title" onClick={(event) => event.stopPropagation()}>
           <div className="sdk-modal-header"><div><div className="section-kicker"><Terminal size={13} /> SOLGATE SDK</div><h2 id="sdk-modal-title">Protect your Next.js routes</h2><p>Add pay-per-call access and a deterministic spend cap to your API.</p></div><button className="sdk-modal-close" type="button" aria-label="Close Developer SDK dialog" onClick={() => setSdkOpen(false)}><X size={15} /></button></div>
-          <div className="sdk-modal-body"><div className="sdk-code-label">MIDDLEWARE.TS</div><pre className="sdk-code"><code>{sdkSnippet}</code></pre><button className="sdk-copy" type="button" onClick={copySdkSnippet}>{sdkCopied ? <Check size={14} /> : <Copy size={14} />}{sdkCopied ? 'Copied to clipboard' : 'Copy middleware snippet'}</button></div>
+          <div className="sdk-modal-body">
+            <div className="sdk-tabs" role="tablist" aria-label="Developer SDK resources">
+              <button id="sdk-nextjs-tab" type="button" role="tab" aria-selected={sdkTab === 'nextjs'} aria-controls="sdk-nextjs-panel" onClick={() => setSdkTab('nextjs')}>Next.js middleware</button>
+              <button id="sdk-mcp-tab" type="button" role="tab" aria-selected={sdkTab === 'mcp'} aria-controls="sdk-mcp-panel" onClick={() => setSdkTab('mcp')}>MCP Endpoint</button>
+            </div>
+            {sdkTab === 'nextjs' ? <div id="sdk-nextjs-panel" role="tabpanel" aria-labelledby="sdk-nextjs-tab"><div className="sdk-code-label">MIDDLEWARE.TS</div><pre className="sdk-code"><code>{sdkSnippet}</code></pre><button className="sdk-copy" type="button" onClick={copySdkSnippet}>{sdkCopied ? <Check size={14} /> : <Copy size={14} />}{sdkCopied ? 'Copied to clipboard' : 'Copy middleware snippet'}</button></div> : <div id="sdk-mcp-panel" role="tabpanel" aria-labelledby="sdk-mcp-tab"><div className="sdk-code-label">LIVE MCP ENDPOINT</div><code className="mcp-endpoint">{mcpEndpoint}</code><div className="sdk-code-label mcp-config-label">CLAUDE / CURSOR CONFIG</div><pre className="sdk-code"><code>{JSON.stringify({ mcpServers: { solgate: { type: 'http', url: mcpEndpoint } } }, null, 2)}</code></pre><button className="sdk-copy" type="button" onClick={copyMcpConfig}>{mcpCopied ? <Check size={14} /> : <Copy size={14} />}{mcpCopied ? 'Copied to clipboard' : 'Copy MCP config'}</button></div>}
+          </div>
         </section>
       </div>}
     </main>
