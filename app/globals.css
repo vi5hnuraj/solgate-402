@@ -50,6 +50,26 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visib
 .cap-pill { color: #bac3cb; }
 .cap-pill svg { color: var(--green); }
 .cap-pill b { color: var(--green); font-weight: 650; }
+.sdk-button { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 5px; border: 1px solid #28343b; border-radius: 7px; padding: 7px 10px; color: #bbc7cb; background: #10171d; font-size: 10px; cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.sdk-button:hover { border-color: #37634d; color: #c9f2db; background: #122019; }
+.intro-links { display: flex; align-items: center; gap: 12px; }
+.currency-switch { display: inline-flex; gap: 2px; border: 1px solid #25332d; border-radius: 7px; padding: 3px; background: #0b1210; }
+.currency-switch button { border: 0; border-radius: 4px; padding: 4px 7px; color: #788780; background: transparent; font-size: 8px; cursor: pointer; }
+.currency-switch button[aria-pressed="true"] { color: #c9f2db; background: #193025; }
+.revenue-heading { display: flex; align-items: center; gap: 10px; }
+.revenue-secondary { margin-left: 3px; color: #84d7a8; font-size: 12px; letter-spacing: -.4px; }
+.sdk-overlay { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: #030609c9; backdrop-filter: blur(8px); }
+.sdk-modal { width: min(560px, 100%); overflow: hidden; border: 1px solid #29363d; border-radius: 14px; background: linear-gradient(155deg, #111a20, #0b1015 72%); box-shadow: 0 28px 90px #0009, inset 0 1px 0 #ffffff09; }
+.sdk-modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; padding: 22px 23px 17px; border-bottom: 1px solid #202a31; }
+.sdk-modal-header h2 { margin: 7px 0 5px; font-size: 18px; font-weight: 590; letter-spacing: -.5px; }
+.sdk-modal-header p { margin: 0; color: #84919a; font-size: 11px; line-height: 1.6; }
+.sdk-modal-close { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border: 1px solid #28323a; border-radius: 7px; color: #8b989f; background: #111920; cursor: pointer; }
+.sdk-modal-body { padding: 18px 23px 22px; }
+.sdk-code-label { margin-bottom: 9px; color: #82908f; font-size: 9px; font-weight: 650; letter-spacing: 1.1px; }
+.sdk-code { overflow-x: auto; margin: 0; border: 1px solid #26342f; border-radius: 9px; padding: 16px; color: #b8d7c3; background: #080e0d; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.8; tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sdk-code .code-muted { color: #7f8e8b; }
+.sdk-copy { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 40px; margin-top: 13px; border: 1px solid #335a45; border-radius: 7px; color: #c6f2d8; background: #14251c; font-size: 11px; font-weight: 580; cursor: pointer; transition: background .15s, border-color .15s; }
+.sdk-copy:hover { border-color: #4c8b68; background: #193326; }
 
 .intro { padding: 39px 0 25px; }
 .eyebrow, .section-kicker { display: flex; align-items: center; gap: 8px; color: #84938f; font-size: 9px; font-weight: 650; letter-spacing: 1.45px; }

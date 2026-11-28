@@ -40,6 +40,9 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
   const [runStatus, setRunStatus] = useState<string | null>(null)
   const [txSignature, setTxSignature] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [currency, setCurrency] = useState<'USD' | 'INR'>('USD')
+  const [sdkOpen, setSdkOpen] = useState(false)
+  const [sdkCopied, setSdkCopied] = useState(false)
   const { data: metrics, error, mutate } = useSWR<Metrics>('/api/metrics', fetcher, { refreshInterval: 5_000, revalidateOnFocus: true })
   const selected = tools.find((item) => item.id === tool)!
   const output = result?.data as { markdown?: string; metadata?: { title?: string; sourceURL?: string } } | undefined
@@ -93,6 +96,18 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
     }
   }
 
+  const sdkSnippet = `import { withSolGate } from "@solgate/next"\nimport type { NextRequest } from "next/server"\n\nexport function middleware(request: NextRequest) {\n  return withSolGate({ priceUsdc: 0.01, maxCapUsdc: 0.05, merchant: process.env.NEXT_PUBLIC_MERCHANT_WALLET })(request)\n}`
+
+  async function copySdkSnippet() {
+    try {
+      await navigator.clipboard.writeText(sdkSnippet)
+      setSdkCopied(true)
+      window.setTimeout(() => setSdkCopied(false), 1_500)
+    } catch {
+      setSdkCopied(false)
+    }
+  }
+
   const rows = metrics?.recentLogs ?? []
   const conversion = metrics?.conversionRate ?? 0
 
@@ -124,7 +139,10 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
             <h1>Commerce for <span>machine speed.</span></h1>
             <p>Pay-per-call APIs with a deterministic spending firewall. No keys to leak. No runaway agent spend.</p>
           </div>
-          <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
+          <div className="intro-links">
+            <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
+            <button className="sdk-button" type="button" onClick={() => setSdkOpen(true)}>Developer SDK <Terminal size={13} /></button>
+          </div>
         </div>
       </section>
 
@@ -181,10 +199,10 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
         </section>
 
         <section className="telemetry-column" aria-label="Publisher analytics">
-          <div className="telemetry-header"><div><div className="section-kicker"><Radio size={13} /> PUBLISHER TELEMETRY</div><h2>Revenue &amp; policy</h2></div><span className="refresh-label"><span className="live-dot" /> LIVE</span></div>
+          <div className="telemetry-header"><div className="revenue-heading"><div><div className="section-kicker"><Radio size={13} /> PUBLISHER TELEMETRY</div><h2>Revenue &amp; policy</h2></div><div className="currency-switch" role="group" aria-label="Display currency"><button type="button" aria-pressed={currency === 'USD'} onClick={() => setCurrency('USD')}>USD</button><button type="button" aria-pressed={currency === 'INR'} onClick={() => setCurrency('INR')}>INR</button></div></div><span className="refresh-label"><span className="live-dot" /> LIVE</span></div>
           {error && <div className="inline-notice"><CircleHelp size={14} /> Metrics unavailable. Showing local fallback data.</div>}
           <div className="stat-grid">
-            <article className="stat-card stat-revenue"><div className="stat-top"><span>Total earned</span><span className="stat-icon"><ArrowUpRight size={14} /></span></div><div className="stat-value">${(metrics?.totalRevenueUsdc ?? 0).toFixed(2)}<small>USDC</small></div><div className="stat-caption">Lifetime settled revenue</div><div className="stat-sparkline spark-revenue"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
+            <article className="stat-card stat-revenue"><div className="stat-top"><span>Total earned</span><span className="stat-icon"><ArrowUpRight size={14} /></span></div><div className="stat-value">${(metrics?.totalRevenueUsdc ?? 0).toFixed(2)}<small>USDC</small>{currency === 'INR' && <span className="revenue-secondary">₹{((metrics?.totalRevenueUsdc ?? 0) * 84.5).toFixed(2)} INR</span>}</div><div className="stat-caption">Lifetime settled revenue</div><div className="stat-sparkline spark-revenue"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
             <article className="stat-card"><div className="stat-top"><span>Paid calls</span><span className="stat-icon"><Check size={14} /></span></div><div className="stat-value">{metrics?.totalPaidCalls ?? 0}</div><div className="stat-caption">Successful HTTP 200s</div><div className="stat-sparkline"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
             <article className="stat-card stat-blocked"><div className="stat-top"><span>Blocked attacks</span><span className="stat-icon"><ShieldAlert size={14} /></span></div><div className="stat-value">{metrics?.totalBlockedCalls ?? 0}</div><div className="stat-caption">Rejected before signing</div><div className="stat-sparkline spark-danger"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
             <article className="stat-card"><div className="stat-top"><span>402 → 200</span><span className="stat-icon"><ArrowDownRight size={14} /></span></div><div className="stat-value">{conversion.toFixed(0)}<small>%</small></div><div className="stat-caption">Challenge conversion</div><div className="stat-sparkline spark-violet"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
@@ -205,6 +223,12 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
         </section>
       </div>
       <footer className="footer"><span>© 2026 SolGate</span><span>Built on Solana Devnet <span className="footer-dot" /> x402 payment protocol</span><a href="https://explorer.solana.com/?cluster=devnet" target="_blank" rel="noreferrer">Network explorer <ExternalLink size={11} /></a></footer>
+      {sdkOpen && <div className="sdk-overlay" onClick={() => setSdkOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape') setSdkOpen(false) }}>
+        <section className="sdk-modal" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title" onClick={(event) => event.stopPropagation()}>
+          <div className="sdk-modal-header"><div><div className="section-kicker"><Terminal size={13} /> SOLGATE SDK</div><h2 id="sdk-modal-title">Protect your Next.js routes</h2><p>Add pay-per-call access and a deterministic spend cap to your API.</p></div><button className="sdk-modal-close" type="button" aria-label="Close Developer SDK dialog" onClick={() => setSdkOpen(false)}><X size={15} /></button></div>
+          <div className="sdk-modal-body"><div className="sdk-code-label">MIDDLEWARE.TS</div><pre className="sdk-code"><code>{sdkSnippet}</code></pre><button className="sdk-copy" type="button" onClick={copySdkSnippet}>{sdkCopied ? <Check size={14} /> : <Copy size={14} />}{sdkCopied ? 'Copied to clipboard' : 'Copy middleware snippet'}</button></div>
+        </section>
+      </div>}
     </main>
   )
 }
