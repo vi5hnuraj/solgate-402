@@ -19,7 +19,7 @@ const tools = [
   {
     name: 'elevenlabs_tts',
     title: 'ElevenLabs Text to Speech',
-    description: 'Synthesize text into playable audio, with an offline WAV fallback when ElevenLabs returns HTTP 401 or 402. Costs $0.01 USDC on Solana Devnet per call.',
+    description: 'Synthesize text into playable audio, with an offline WAV fallback whenever ElevenLabs does not return HTTP 200 or is unreachable. Costs $0.01 USDC on Solana Devnet per call.',
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', minLength: 1, maxLength: 12000, description: 'Text to synthesize.' } },

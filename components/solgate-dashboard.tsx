@@ -100,13 +100,13 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
     if (e2eRunning) return
     const checks: FullTestCheck[] = [
       { id: 'discovery', label: 'SolGate · x402 service discovery manifest', state: 'waiting' },
-      { id: 'challenge', label: 'Corbits · HTTP 402 quote + replay nonce', state: 'waiting' },
-      { id: 'firecrawl', label: 'Corbits · paid Firecrawl HTTP 200', state: 'waiting' },
-      { id: 'elevenlabs', label: 'Corbits · paid ElevenLabs HTTP 200', state: 'waiting' },
-      { id: 'mcp-discovery', label: 'MCPay · initialize + tools/list', state: 'waiting' },
-      { id: 'mcp-payment', label: 'MCPay · paid tools/call x402 handshake', state: 'waiting' },
-      { id: 'firewall', label: 'Flovia · $5 firewall block before signing', state: 'waiting' },
-      { id: 'telemetry', label: 'Flovia · Supabase telemetry + audit sync', state: 'waiting' },
+      { id: 'challenge', label: 'x402 Gateway · HTTP 402 quote + replay nonce', state: 'waiting' },
+      { id: 'firecrawl', label: 'x402 Gateway · Paid Firecrawl HTTP 200', state: 'waiting' },
+      { id: 'elevenlabs', label: 'x402 Gateway · Paid ElevenLabs TTS HTTP 200', state: 'waiting' },
+      { id: 'mcp-discovery', label: 'MCP Server · initialize + tools/list', state: 'waiting' },
+      { id: 'mcp-payment', label: 'MCP Server · Paid tools/call x402 handshake', state: 'waiting' },
+      { id: 'firewall', label: 'Policy Firewall · $5.00 drain blocked before signing', state: 'waiting' },
+      { id: 'telemetry', label: 'Telemetry & Audit · Supabase log + Explorer sync', state: 'waiting' },
     ]
     setE2eRunning(true)
     setE2eChecks(checks)

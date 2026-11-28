@@ -178,14 +178,33 @@ export async function POST(request: Request, { params }: Params) {
       return NextResponse.json({ ...result, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } })
     }
 
-    const upstream = await fetch('https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM', {
-      method: 'POST',
-      headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY!, 'content-type': 'application/json', accept: 'audio/mpeg' },
-      body: JSON.stringify({ text: input, model_id: 'eleven_flash_v2_5', output_format: 'mp3_44100_128' }),
-      signal: AbortSignal.timeout(30_000),
-    })
-    if (upstream.status === 401 || upstream.status === 402) {
-      const fallbackAudio = await synthesizeWavFallback(input)
+    let upstreamAudio: Buffer | null = null
+    let fallbackReason = 'ElevenLabs did not return HTTP 200.'
+    try {
+      const upstream = await fetch('https://api.elevenlabs.io/v1/text-to-speech/21m00Tcm4TlvDq8ikWAM', {
+        method: 'POST',
+        headers: { 'xi-api-key': process.env.ELEVENLABS_API_KEY!, 'content-type': 'application/json', accept: 'audio/mpeg' },
+        body: JSON.stringify({ text: input, model_id: 'eleven_flash_v2_5', output_format: 'mp3_44100_128' }),
+        signal: AbortSignal.timeout(30_000),
+      })
+      if (upstream.status !== 200) {
+        fallbackReason = `ElevenLabs returned ${upstream.status}.`
+      } else {
+        const audio = Buffer.from(await upstream.arrayBuffer())
+        if (audio.length > 0) upstreamAudio = audio
+        else fallbackReason = 'ElevenLabs returned an empty audio response.'
+      }
+    } catch (error) {
+      fallbackReason = error instanceof Error ? error.message : 'ElevenLabs request failed.'
+    }
+
+    if (upstreamAudio) {
+      await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
+      return NextResponse.json({ audio: `data:audio/mpeg;base64,${upstreamAudio.toString('base64')}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } })
+    }
+
+    const fallbackAudio = await synthesizeWavFallback(input)
+    try {
       await logGatewayEvent({
         endpoint: paymentEndpoint,
         payer_wallet: payment.payer,
@@ -193,17 +212,15 @@ export async function POST(request: Request, { params }: Params) {
         tx_signature: signature,
         status: 'PAID_200',
         latency_ms: Date.now() - startedAt,
-        reason: `ElevenLabs returned ${upstream.status}; AI Gateway WAV fallback used.`,
+        reason: `${fallbackReason} Offline WAV fallback used.`,
       })
-      return NextResponse.json(
-        { audio: `data:audio/wav;base64,${fallbackAudio.toString('base64')}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } },
-        { headers: { 'X-Audio-Fallback': 'true' } },
-      )
+    } catch {
+      // A logging outage must not turn settled payment and fallback audio into a failed call.
     }
-    if (!upstream.ok) throw new Error(`ElevenLabs returned ${upstream.status}.`)
-    const audio = Buffer.from(await upstream.arrayBuffer()).toString('base64')
-    await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
-    return NextResponse.json({ audio: `data:audio/mpeg;base64,${audio}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } })
+    return NextResponse.json(
+      { audio: `data:audio/wav;base64,${fallbackAudio.toString('base64')}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } },
+      { headers: { 'X-Audio-Fallback': 'true' } },
+    )
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'Upstream provider failed.'
     await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'FAILED_502', latency_ms: Date.now() - startedAt, reason })
