@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto'
+import { createRequire } from 'node:module'
+import { Worker } from 'node:worker_threads'
 import { NextResponse } from 'next/server'
 import { claimPaymentSignature, issuePaymentChallenge, logGatewayEvent } from '@/lib/supabase'
 import { DEVNET_USDC_MINT, verifySolanaUsdcPayment, getSolanaExplorerUrl } from '@/lib/solana'
@@ -9,6 +11,7 @@ const CHALLENGE_TTL_MS = 5 * 60_000
 const prices = { scrape: 0.01, voice: 0.01, firecrawl: 0.01, elevenlabs: 0.01, 'rogue-drain': 5.0 } as const
 const aliases = { firecrawl: 'scrape', elevenlabs: 'voice' } as const
 const merchantWallet = process.env.NEXT_PUBLIC_MERCHANT_WALLET
+const text2wavModulePath = createRequire(import.meta.url).resolve('text2wav')
 
 type Tool = 'scrape' | 'voice' | 'rogue-drain'
 type Params = { params: Promise<{ tool: string }> }
@@ -20,6 +23,50 @@ function canonicalTool(tool: keyof typeof prices): Tool {
 
 function serviceConfigured(tool: Tool) {
   return tool === 'scrape' ? Boolean(process.env.FIRECRAWL_API_KEY) : tool === 'voice' ? Boolean(process.env.ELEVENLABS_API_KEY) : true
+}
+
+function synthesizeWavFallback(text: string): Promise<Buffer> {
+  const worker = new Worker(
+    `
+      const { parentPort, workerData } = require('node:worker_threads')
+      const text2wav = require(workerData.modulePath)
+      text2wav(workerData.text, { voice: 'en-us' })
+        .then((wav) => parentPort.postMessage({ audio: Uint8Array.from(wav) }))
+        .catch((error) => parentPort.postMessage({ error: error instanceof Error ? error.message : 'Offline TTS synthesis failed.' }))
+    `,
+    { eval: true, workerData: { text, modulePath: text2wavModulePath } },
+  )
+
+  return new Promise((resolve, reject) => {
+    let settled = false
+    const timeout = setTimeout(() => {
+      settled = true
+      void worker.terminate()
+      reject(new Error('Offline TTS synthesis timed out.'))
+    }, 30_000)
+
+    const finish = (complete: () => void) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      complete()
+    }
+
+    worker.once('message', (message: { audio?: Uint8Array; error?: string }) => {
+      void worker.terminate()
+      if (message.error) return finish(() => reject(new Error(message.error)))
+      if (!(message.audio instanceof Uint8Array)) return finish(() => reject(new Error('Offline TTS engine returned invalid audio.')))
+      const wav = Buffer.from(message.audio)
+      if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
+        return finish(() => reject(new Error('Offline TTS engine did not return a valid WAV audio file.')))
+      }
+      finish(() => resolve(wav))
+    })
+    worker.once('error', (error) => finish(() => reject(error)))
+    worker.once('exit', (code) => {
+      if (!settled) finish(() => reject(new Error(`Offline TTS worker exited with code ${code} before returning audio.`)))
+    })
+  })
 }
 
 async function createChallenge(paymentEndpoint: string, amountUsdc: number) {
@@ -137,6 +184,22 @@ export async function POST(request: Request, { params }: Params) {
       body: JSON.stringify({ text: input, model_id: 'eleven_flash_v2_5', output_format: 'mp3_44100_128' }),
       signal: AbortSignal.timeout(30_000),
     })
+    if (upstream.status === 401 || upstream.status === 402) {
+      const fallbackAudio = await synthesizeWavFallback(input)
+      await logGatewayEvent({
+        endpoint: paymentEndpoint,
+        payer_wallet: payment.payer,
+        amount_usdc: amount,
+        tx_signature: signature,
+        status: 'PAID_200',
+        latency_ms: Date.now() - startedAt,
+        reason: `ElevenLabs returned ${upstream.status}; AI Gateway WAV fallback used.`,
+      })
+      return NextResponse.json(
+        { audio: `data:audio/wav;base64,${fallbackAudio.toString('base64')}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } },
+        { headers: { 'X-Audio-Fallback': 'true' } },
+      )
+    }
     if (!upstream.ok) throw new Error(`ElevenLabs returned ${upstream.status}.`)
     const audio = Buffer.from(await upstream.arrayBuffer()).toString('base64')
     await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })

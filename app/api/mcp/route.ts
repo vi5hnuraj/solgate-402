@@ -19,7 +19,7 @@ const tools = [
   {
     name: 'elevenlabs_tts',
     title: 'ElevenLabs Text to Speech',
-    description: 'Synthesize text into playable MP3 audio. Costs $0.01 USDC on Solana Devnet per call.',
+    description: 'Synthesize text into playable audio, with an offline WAV fallback when ElevenLabs returns HTTP 401 or 402. Costs $0.01 USDC on Solana Devnet per call.',
     inputSchema: {
       type: 'object',
       properties: { text: { type: 'string', minLength: 1, maxLength: 12000, description: 'Text to synthesize.' } },
@@ -130,9 +130,12 @@ export async function POST(request: Request) {
     return rpcResponse(id, { content: [{ type: 'text', text }], structuredContent: result, isError: false })
   }
 
-  const audioData = typeof result.audio === 'string' ? result.audio.replace(/^data:audio\/mpeg;base64,/, '') : ''
+  const audio = typeof result.audio === 'string' ? result.audio : ''
+  const audioMatch = /^data:(audio\/(?:mpeg|wav));base64,/.exec(audio)
   const content: Array<Record<string, unknown>> = []
-  if (audioData) content.push({ type: 'audio', data: audioData, mimeType: 'audio/mpeg' })
+  if (audioMatch) content.push({ type: 'audio', data: audio.slice(audioMatch[0].length), mimeType: audioMatch[1] })
   if (explorerUrl) content.push({ type: 'text', text: `Devnet settlement: ${explorerUrl}` })
-  return rpcResponse(id, { content, structuredContent: result, isError: false })
+  const response = rpcResponse(id, { content, structuredContent: result, isError: false })
+  if (gatewayResponse.headers.get('x-audio-fallback') === 'true') response.headers.set('X-Audio-Fallback', 'true')
+  return response
 }

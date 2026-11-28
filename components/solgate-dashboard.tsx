@@ -203,11 +203,13 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
 
       await runCheck('elevenlabs', async () => {
         const { response, data, output, signature, explorerUrl } = await runPaidAgent('elevenlabs', 'SolGate full-system test. This audio confirms a paid Devnet request.')
-        const audio = typeof output.audio === 'string' ? output.audio : ''
-        const passed = response.ok && data.status === 200 && Boolean(signature) && audio.startsWith('data:audio/mpeg;base64,')
-        if (passed) setE2eAssets((current) => ({ ...current, audio }))
-        const failure = typeof output.error === 'string' ? output.error : `Gateway status ${String(data.status ?? response.status)}; settled USDC and playable MP3 audio are required.`
-        return { passed, detail: passed ? 'HTTP 200 · $0.01 USDC settled · playable MP3 received' : failure, explorerUrl }
+  const audio = typeof output.audio === 'string' ? output.audio : ''
+  const hasPlayableAudio = audio.startsWith('data:audio/mpeg;base64,') || audio.startsWith('data:audio/wav;base64,')
+  const passed = response.ok && data.status === 200 && Boolean(signature) && hasPlayableAudio
+  if (passed) setE2eAssets((current) => ({ ...current, audio }))
+  const failure = typeof output.error === 'string' ? output.error : `Gateway status ${String(data.status ?? response.status)}; settled USDC and playable audio are required.`
+  return { passed, detail: passed ? 'HTTP 200 · $0.01 USDC settled · playable audio received' : failure, explorerUrl }
+
       })
 
       await runCheck('mcp-discovery', async () => {

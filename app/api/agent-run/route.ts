@@ -130,9 +130,14 @@ export async function POST(request: Request) {
   const mcpToolError = transport === 'mcp' && isRecord(paidBody.result) && paidBody.result.isError === true
   const success = paidResponse.ok && !mcpToolError
   const providerError = typeof result.error === 'string' ? result.error : `HTTP ${paidResponse.status}.`
+  const audioFallback = paidResponse.headers.get('x-audio-fallback') === 'true'
   step(trace, transport === 'mcp' ? 'MCP tools/call completed' : 'Gateway returned 200 OK', success
-    ? (transport === 'mcp' ? 'JSON-RPC tools/call returned provider content.' : 'Provider execution completed.')
+    ? audioFallback
+      ? 'ElevenLabs returned HTTP 401/402; offline TTS supplied a WAV after payment verification.'
+      : (transport === 'mcp' ? 'JSON-RPC tools/call returned provider content.' : 'Provider execution completed.')
     : `Paid request returned an error: ${providerError}`, success ? 'complete' : 'blocked')
 
-  return NextResponse.json({ trace, result, txSignature: signature, explorerUrl, status: paidResponse.status, auditReference })
+  const responseHeaders = new Headers()
+  if (audioFallback) responseHeaders.set('X-Audio-Fallback', 'true')
+  return NextResponse.json({ trace, result, txSignature: signature, explorerUrl, status: paidResponse.status, auditReference }, { headers: responseHeaders })
 }

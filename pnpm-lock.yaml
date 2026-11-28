@@ -53,6 +53,9 @@ importers:
       tailwind-merge:
         specifier: ^3.3.1
         version: 3.4.0
+      text2wav:
+        specifier: ^0.0.14
+        version: 0.0.14
       tw-animate-css:
         specifier: ^1.4.0
         version: 1.4.0
@@ -2988,6 +2991,11 @@ packages:
 
   text-table@0.2.0:
     resolution: {integrity: sha512-N+8UisAXDGk8PFXP4HAzVR9nbfmVJ3zYLAWiTIoqC5v5isinhr+r5uaO8+7r3BMfuNIufIsA7RdpVgacC2cSpw==}
+
+  text2wav@0.0.14:
+    resolution: {integrity: sha512-zmkv8UI4U+OWGQcosNcISAWFxUQglcd+VmsaiQkG9+JTU14/kIKXH6BHgAXrYD5+gfGubp3HWsTLiNDaD23X+g==}
+    engines: {node: '>=8.9.0'}
+    hasBin: true
 
   tiny-invariant@1.3.3:
     resolution: {integrity: sha512-+FbBPE1o9QAYvviau/qC5SE3caw21q3xkvWKBtja5vgqOWIHHJ3ioaq1VPfn/Szqctz2bU/oYeKd9/z5BL+PVg==}
@@ -6343,6 +6351,8 @@ snapshots:
   text-encoding-utf-8@1.0.2: {}
 
   text-table@0.2.0: {}
+
+  text2wav@0.0.14: {}
 
   tiny-invariant@1.3.3: {}
 
