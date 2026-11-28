@@ -11,9 +11,9 @@ import {
 type Tool = 'scrape' | 'voice' | 'rogue-drain'
 type GatewayTool = Tool | 'firecrawl' | 'elevenlabs'
 type TraceStep = { time: string; title: string; detail: string; state: 'complete' | 'blocked' | 'pending' }
-type LogEntry = { id?: number; created_at: string; endpoint: string; payer_wallet: string | null; amount_usdc: number; tx_signature: string | null; status: string; latency_ms: number; reason: string | null }
+type LogEntry = { id?: number; created_at: string; endpoint: string; payer_wallet: string | null; amount_usdc: number; tx_signature: string | null; payment_nonce?: string | null; status: string; latency_ms: number; reason: string | null }
 type Metrics = { totalRevenueUsdc: number; totalPaidCalls: number; totalBlockedCalls: number; conversionRate: number; avgLatencyMs: number; recentLogs: LogEntry[]; storage: 'supabase' | 'memory' }
-type FullTestCheck = { id: string; label: string; state: 'waiting' | 'running' | 'passed' | 'failed'; latencyMs?: number; detail?: string; explorerUrl?: string }
+type FullTestCheck = { id: string; label: string; state: 'waiting' | 'running' | 'passed' | 'failed' | 'skipped'; latencyMs?: number; detail?: string; explorerUrl?: string }
 type FullTestAssets = { markdown?: string; audio?: string }
 
 const fetcher = async (url: string) => {
@@ -46,7 +46,8 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
   const [currency, setCurrency] = useState<'USD' | 'INR'>('USD')
   const [sdkOpen, setSdkOpen] = useState(false)
   const [sdkCopied, setSdkCopied] = useState(false)
-  const [sdkTab, setSdkTab] = useState<'nextjs' | 'mcp'>('nextjs')
+  const [fetchCopied, setFetchCopied] = useState(false)
+  const [sdkTab, setSdkTab] = useState<'nextjs' | 'mcp' | 'fetch'>('nextjs')
   const [mcpEndpoint, setMcpEndpoint] = useState('/api/mcp')
   const [mcpCopied, setMcpCopied] = useState(false)
   const [mcpUrlCopied, setMcpUrlCopied] = useState(false)
@@ -98,6 +99,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
   async function runFullE2ETest() {
     if (e2eRunning) return
     const checks: FullTestCheck[] = [
+      { id: 'discovery', label: 'SolGate · x402 service discovery manifest', state: 'waiting' },
       { id: 'challenge', label: 'Corbits · HTTP 402 quote + replay nonce', state: 'waiting' },
       { id: 'firecrawl', label: 'Corbits · paid Firecrawl HTTP 200', state: 'waiting' },
       { id: 'elevenlabs', label: 'Corbits · paid ElevenLabs HTTP 200', state: 'waiting' },
@@ -122,6 +124,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
           detail: result.detail,
           explorerUrl: result.explorerUrl,
         } : check))
+        return result.passed
       } catch (error) {
         setE2eChecks((current) => current.map((check) => check.id === id ? {
           ...check,
@@ -129,6 +132,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
           latencyMs: Math.round(performance.now() - startedAt),
           detail: error instanceof Error ? error.message : 'The check failed unexpectedly.',
         } : check))
+        return false
       }
     }
 
@@ -147,6 +151,19 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
     }
 
     try {
+      const discoveryPassed = await runCheck('discovery', async () => {
+        const response = await fetch('/.well-known/x402.json', { cache: 'no-store' })
+        const manifest = await response.json() as { protocol?: unknown; network?: unknown; recipient?: unknown; currency?: { symbol?: unknown; mint?: unknown }; policy?: { max_amount_usdc?: unknown }; endpoints?: Array<{ path?: unknown; price_usdc?: unknown }> }
+        const routes = manifest.endpoints ?? []
+        const hasPricedRoutes = ['/api/gateway/firecrawl', '/api/gateway/elevenlabs', '/api/mcp'].every((path) => routes.some((route) => route.path === path && Number(route.price_usdc) === 0.01))
+        const passed = response.ok && manifest.protocol === 'x402-solana' && manifest.network === 'solana-devnet' && manifest.recipient === merchantWallet && manifest.currency?.symbol === 'USDC' && manifest.currency?.mint === '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU' && Number(manifest.policy?.max_amount_usdc) === 0.05 && hasPricedRoutes
+        return { passed, detail: passed ? `Manifest advertises the active merchant, Devnet USDC, $0.05 cap, and all three priced routes.` : `Manifest check failed (HTTP ${response.status}); wallet, network, mint, cap, or route pricing did not match the live gateway.` }
+      })
+      if (!discoveryPassed) {
+        setE2eChecks((current) => current.map((check) => check.id === 'discovery' ? check : { ...check, state: 'skipped', detail: 'Skipped because x402 discovery did not validate.' }))
+        return
+      }
+
       await runCheck('challenge', async () => {
         const results = []
         for (const endpoint of ['firecrawl', 'elevenlabs']) {
@@ -280,6 +297,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
   }
 
   const sdkSnippet = `import { withSolGate } from "@solgate/next"\nexport const middleware = withSolGate({ priceUsdc: 0.01, maxCapUsdc: 0.05,\n  merchant: process.env.NEXT_PUBLIC_MERCHANT_WALLET })`
+  const sdkFetchSnippet = `type PaymentChallenge = { protocol: string; network: string; mint: string; amount_usdc: number; recipient: string; nonce: string }\ntype WalletSigner = (challenge: PaymentChallenge) => Promise<string>\n\nexport async function solgateFetch(url: string, options: RequestInit, signPayment: WalletSigner) {\n  const first = await fetch(url, options)\n  if (first.status !== 402) return first\n  const challenge = await first.json() as PaymentChallenge\n  if (challenge.protocol !== "x402-solana" || challenge.network !== "solana-devnet" || challenge.mint !== "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" || !Number.isFinite(challenge.amount_usdc) || challenge.amount_usdc <= 0 || challenge.amount_usdc > 0.05 || !challenge.recipient || !challenge.nonce) throw new Error("Unrecognized or over-limit payment challenge")\n  const signature = await signPayment(challenge)\n  const headers = new Headers(options.headers)\n  headers.set("x-payment-signature", signature)\n  headers.set("x-payment-nonce", challenge.nonce)\n  return fetch(url, { ...options, headers })\n}\n\n// Supply a wallet-backed signer that asks the user to approve the exact USDC transfer\n// and includes challenge.nonce as the Solana memo; never put a private key in browser code.\nconst response = await solgateFetch(url, requestOptions, walletSigner)`
 
   async function copySdkSnippet() {
     try {
@@ -291,8 +309,24 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
     }
   }
 
+  async function copyFetchSnippet() {
+    try {
+      await navigator.clipboard.writeText(sdkFetchSnippet)
+      setFetchCopied(true)
+      window.setTimeout(() => setFetchCopied(false), 1_500)
+    } catch {
+      setFetchCopied(false)
+    }
+  }
+
   const rows = metrics?.recentLogs ?? []
   const conversion = metrics?.conversionRate ?? 0
+  const endpointGroups = [
+    { id: 'firecrawl', label: 'Firecrawl', match: (endpoint: string) => endpoint === 'scrape' || endpoint === 'firecrawl' },
+    { id: 'elevenlabs', label: 'ElevenLabs', match: (endpoint: string) => endpoint === 'voice' || endpoint === 'elevenlabs' },
+    { id: 'mcp', label: 'MCP', match: (endpoint: string) => endpoint === 'mcp' },
+  ].map((group) => ({ ...group, count: rows.filter((row) => row.status === 'PAID_200' && group.match(row.endpoint)).length }))
+  const endpointTotal = endpointGroups.reduce((total, group) => total + group.count, 0)
 
   return (
     <main className="dashboard-shell">
@@ -323,6 +357,7 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
             <p>Pay-per-call APIs with a deterministic spending firewall. No keys to leak. No runaway agent spend.</p>
           </div>
           <div className="intro-links">
+            <a className="docs-link" href="/.well-known/x402.json" target="_blank" rel="noreferrer">x402 discovery <ExternalLink size={14} /></a>
             <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
             <button className="sdk-button" type="button" onClick={openSdkModal}>Developer SDK <Terminal size={13} /></button>
           </div>
@@ -401,11 +436,18 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
             <article className="stat-card"><div className="stat-top"><span>402 → 200</span><span className="stat-icon"><ArrowDownRight size={14} /></span></div><div className="stat-value">{conversion.toFixed(0)}<small>%</small></div><div className="stat-caption">Challenge conversion</div><div className="stat-sparkline spark-violet"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
           </div>
           <div className="latency-strip"><span><Clock3 size={14} /> Average paid-call latency</span><strong>{metrics?.avgLatencyMs ?? 0}<small>ms</small></strong><span className="latency-note">provider + settlement</span></div>
+          <section className="endpoint-breakdown" aria-labelledby="endpoint-breakdown-title">
+            <div className="endpoint-breakdown-heading"><strong id="endpoint-breakdown-title">Recent paid endpoints</strong><span>last {rows.length} events</span></div>
+            <div className="endpoint-bar" role="img" aria-label={endpointGroups.map((group) => `${group.label}: ${group.count} paid calls`).join(', ')}>
+              {endpointGroups.map((group) => <span key={group.id} className={`endpoint-segment endpoint-${group.id}`} style={{ width: `${endpointTotal ? (group.count / endpointTotal) * 100 : 0}%` }} />)}
+            </div>
+            <ul className="endpoint-legend">{endpointGroups.map((group) => <li key={group.id}><span className={`endpoint-legend-dot endpoint-${group.id}`} /><span>{group.label}</span><strong>{group.count}</strong></li>)}</ul>
+          </section>
           <div className="audit-panel">
             <div className="audit-heading"><div><div className="section-kicker"><Activity size={13} /> AUDIT TRAIL</div><h3>Recent executions</h3></div><span className="audit-count">{rows.length.toString().padStart(2, '0')} events</span></div>
             <div className="audit-table-wrap"><table className="audit-table"><thead><tr><th>Endpoint</th><th>Result</th><th>Amount</th><th aria-label="Time" /></tr></thead><tbody>
               {rows.length === 0 ? <tr><td colSpan={4} className="empty-logs"><span className="empty-icon"><Activity size={17} /></span><strong>No calls yet</strong><span>Paid executions and blocked attempts appear here.</span></td></tr> : rows.map((row, index) => <tr key={index}>
-                <td><span className="endpoint-name">{row.endpoint}</span><span className="endpoint-time">{new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {row.latency_ms}ms</span></td>
+                <td><span className="endpoint-name">{row.endpoint}</span><span className="endpoint-time">{new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {row.latency_ms}ms</span>{row.payment_nonce && <span className="endpoint-memo">memo {row.payment_nonce.slice(0, 8)}…</span>}</td>
                 <td><span className={`log-badge ${row.status === 'PAID_200' ? 'log-paid' : row.status === 'BLOCKED_403' ? 'log-blocked' : 'log-other'}`}><span />{row.status === 'PAID_200' ? 'PAID 200' : row.status.replace('_', ' ')}</span></td>
                 <td className="amount-cell">${Number(row.amount_usdc).toFixed(2)}</td>
                 <td>{row.tx_signature ? <a className="row-link" href={explorer(row.tx_signature)} target="_blank" rel="noreferrer" aria-label="View transaction on Solana Explorer"><ExternalLink size={13} /></a> : <span className="no-tx">—</span>}</td>
@@ -415,16 +457,18 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
           <div className="policy-note"><span className="policy-shield"><ShieldCheck size={15} /></span><div><strong>Deterministic policy enforcement</strong><p>Allowlisted endpoints only. Maximum $0.05 per call, enforced server-side before payment verification.</p></div><Sparkles size={14} className="policy-spark" /></div>
         </section>
       </div>
-      <footer className="footer"><span>© 2026 SolGate</span><span>Built on Solana Devnet <span className="footer-dot" /> x402 payment protocol</span><a href="https://explorer.solana.com/?cluster=devnet" target="_blank" rel="noreferrer">Network explorer <ExternalLink size={11} /></a></footer>
+      <footer className="footer"><span>© 2026 SolGate</span><span>Built on Solana Devnet <span className="footer-dot" /> x402 payment protocol</span><a href="/.well-known/x402.json" target="_blank" rel="noreferrer">x402 service manifest <ExternalLink size={11} /></a><a href="https://explorer.solana.com/?cluster=devnet" target="_blank" rel="noreferrer">Network explorer <ExternalLink size={11} /></a></footer>
       {sdkOpen && <div className="sdk-overlay" onClick={() => setSdkOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape') setSdkOpen(false) }}>
         <section className="sdk-modal" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title" onClick={(event) => event.stopPropagation()}>
           <div className="sdk-modal-header"><div><div className="section-kicker"><Terminal size={13} /> SOLGATE SDK</div><h2 id="sdk-modal-title">Protect your Next.js routes</h2><p>Add pay-per-call access and a deterministic spend cap to your API.</p></div><button className="sdk-modal-close" type="button" aria-label="Close Developer SDK dialog" onClick={() => setSdkOpen(false)}><X size={15} /></button></div>
           <div className="sdk-modal-body">
             <div className="sdk-tabs" role="tablist" aria-label="Developer SDK resources">
               <button id="sdk-nextjs-tab" type="button" role="tab" aria-selected={sdkTab === 'nextjs'} aria-controls="sdk-nextjs-panel" onClick={() => setSdkTab('nextjs')}>Next.js middleware</button>
+              <button id="sdk-fetch-tab" type="button" role="tab" aria-selected={sdkTab === 'fetch'} aria-controls="sdk-fetch-panel" onClick={() => setSdkTab('fetch')}>x402 fetch</button>
               <button id="sdk-mcp-tab" type="button" role="tab" aria-selected={sdkTab === 'mcp'} aria-controls="sdk-mcp-panel" onClick={() => setSdkTab('mcp')}>MCP Endpoint</button>
             </div>
-            {sdkTab === 'nextjs' ? <div id="sdk-nextjs-panel" role="tabpanel" aria-labelledby="sdk-nextjs-tab"><div className="sdk-code-label">MIDDLEWARE.TS · THREE LINES</div><pre className="sdk-code"><code>{sdkSnippet}</code></pre><button className="sdk-copy" type="button" onClick={copySdkSnippet}>{sdkCopied ? <Check size={14} /> : <Copy size={14} />}{sdkCopied ? 'Copied to clipboard' : 'Copy middleware snippet'}</button></div> : <div id="sdk-mcp-panel" role="tabpanel" aria-labelledby="sdk-mcp-tab"><div className="sdk-code-label">LIVE MCP ENDPOINT</div><code className="mcp-endpoint">{mcpEndpoint}</code><button className="sdk-copy" type="button" onClick={copyMcpEndpoint}>{mcpUrlCopied ? <Check size={14} /> : <Copy size={14} />}{mcpUrlCopied ? 'Endpoint copied' : 'Copy MCP endpoint URL'}</button><div className="sdk-code-label mcp-config-label">CLAUDE / CURSOR CONFIG</div><pre className="sdk-code"><code>{JSON.stringify({ mcpServers: { solgate: { type: 'http', url: mcpEndpoint } } }, null, 2)}</code></pre><button className="sdk-copy" type="button" onClick={copyMcpConfig}>{mcpCopied ? <Check size={14} /> : <Copy size={14} />}{mcpCopied ? 'Copied to clipboard' : 'Copy MCP config'}</button></div>}
+            {sdkTab === 'nextjs' ? <div id="sdk-nextjs-panel" role="tabpanel" aria-labelledby="sdk-nextjs-tab"><div className="sdk-code-label">MIDDLEWARE.TS · THREE LINES</div><pre className="sdk-code"><code>{sdkSnippet}</code></pre><button className="sdk-copy" type="button" onClick={copySdkSnippet}>{sdkCopied ? <Check size={14} /> : <Copy size={14} />}{sdkCopied ? 'Copied to clipboard' : 'Copy middleware snippet'}</button></div> : sdkTab === 'fetch' ? <div id="sdk-fetch-panel" role="tabpanel" aria-labelledby="sdk-fetch-tab"><div className="sdk-code-label">CLIENT-SIDE HTTP 402 → APPROVED WALLET PAYMENT → RETRY</div><pre className="sdk-code"><code>{sdkFetchSnippet}</code></pre><p className="sdk-note">The supplied wallet signer must prompt the user, transfer the exact quoted Devnet USDC amount, and attach the challenge nonce as a memo. No private key is included in this browser example.</p><button className="sdk-copy" type="button" onClick={copyFetchSnippet}>{fetchCopied ? <Check size={14} /> : <Copy size={14} />}{fetchCopied ? 'Copied to clipboard' : 'Copy solgateFetch example'}</button></div> : <div id="sdk-mcp-panel" role="tabpanel" aria-labelledby="sdk-mcp-tab"><div className="sdk-code-label">LIVE MCP ENDPOINT</div><code className="mcp-endpoint">{mcpEndpoint}</code><button className="sdk-copy" type="button" onClick={copyMcpEndpoint}>{mcpUrlCopied ? <Check size={14} /> : <Copy size={14} />}{mcpUrlCopied ? 'Endpoint copied' : 'Copy MCP endpoint URL'}</button><div className="sdk-code-label mcp-config-label">CLAUDE / CURSOR CONFIG</div><pre className="sdk-code"><code>{JSON.stringify({ mcpServers: { solgate: { type: 'http', url: mcpEndpoint } } }, null, 2)}</code></pre><button className="sdk-copy" type="button" onClick={copyMcpConfig}>{mcpCopied ? <Check size={14} /> : <Copy size={14} />}{mcpCopied ? 'Copied to clipboard' : 'Copy MCP config'}</button></div>}
+            <a className="discovery-badge" href="/.well-known/x402.json" target="_blank" rel="noreferrer"><span className="live-dot" /> Live x402 service manifest <ExternalLink size={12} /></a>
           </div>
         </section>
       </div>}

@@ -103,6 +103,7 @@ export async function POST(request: Request) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
+      'x-solgate-transport': 'mcp',
       ...(request.headers.get('x-payment-signature') ? { 'x-payment-signature': request.headers.get('x-payment-signature')! } : {}),
       ...(request.headers.get('x-payment-nonce') ? { 'x-payment-nonce': request.headers.get('x-payment-nonce')! } : {}),
     },

@@ -159,6 +159,7 @@ export async function getGatewayMetrics() {
     payer_wallet: row.payer_wallet,
     amount_usdc: row.amount_usdc,
     tx_signature: row.tx_signature,
+    payment_nonce: row.payment_nonce ?? null,
     status: row.status,
     latency_ms: row.latency_ms,
     reason: row.reason,

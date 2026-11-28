@@ -22,12 +22,12 @@ function serviceConfigured(tool: Tool) {
   return tool === 'scrape' ? Boolean(process.env.FIRECRAWL_API_KEY) : tool === 'voice' ? Boolean(process.env.ELEVENLABS_API_KEY) : true
 }
 
-async function createChallenge(endpoint: string, amountUsdc: number) {
+async function createChallenge(paymentEndpoint: string, amountUsdc: number) {
   if (!merchantWallet) return NextResponse.json({ error: 'Merchant wallet is not configured.' }, { status: 503 })
 
   const nonce = randomBytes(24).toString('base64url')
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS).toISOString()
-  const persisted = await issuePaymentChallenge({ endpoint, amountUsdc, nonce, expiresAt })
+  const persisted = await issuePaymentChallenge({ endpoint: paymentEndpoint, amountUsdc, nonce, expiresAt })
   if (!persisted) {
     return NextResponse.json({ error: 'Payment challenges cannot be issued until durable Supabase logging is available.' }, { status: 503 })
   }
@@ -57,12 +57,13 @@ export async function POST(request: Request, { params }: Params) {
   const endpoint = requestedTool as keyof typeof prices
   const tool = canonicalTool(endpoint)
   const amount = prices[endpoint]
+  const paymentEndpoint = request.headers.get('x-solgate-transport') === 'mcp' ? 'mcp' : endpoint
   const auditReference = request.headers.get('x-solgate-audit-reference')
   const safeAuditReference = auditReference && /^[A-Za-z0-9_-]{1,80}$/.test(auditReference) ? auditReference : null
 
   if (amount > POLICY_LIMIT_USDC || tool === 'rogue-drain') {
     const reason = `Requested $${amount.toFixed(2)} exceeds the $${POLICY_LIMIT_USDC.toFixed(2)} policy cap or endpoint is not allowlisted.${safeAuditReference ? ` Audit reference: ${safeAuditReference}.` : ''}`
-    await logGatewayEvent({ endpoint, payer_wallet: null, amount_usdc: amount, tx_signature: null, status: 'BLOCKED_403', latency_ms: Date.now() - startedAt, reason })
+    await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: null, amount_usdc: amount, tx_signature: null, status: 'BLOCKED_403', latency_ms: Date.now() - startedAt, reason })
     return NextResponse.json({ error: 'Blocked by SolGate Spending Policy', policyLimit: POLICY_LIMIT_USDC, requestedAmount: amount }, { status: 403 })
   }
   if (!merchantWallet) return NextResponse.json({ error: 'Merchant wallet is not configured.' }, { status: 503 })
@@ -97,15 +98,15 @@ export async function POST(request: Request, { params }: Params) {
 
   const signature = request.headers.get('x-payment-signature')
   const nonce = request.headers.get('x-payment-nonce')
-  if (!signature || !nonce) return createChallenge(endpoint, amount)
+  if (!signature || !nonce) return createChallenge(paymentEndpoint, amount)
 
   const payment = await verifySolanaUsdcPayment(signature, merchantWallet, amount, nonce)
   if (!payment.valid) {
-    await logGatewayEvent({ endpoint, payer_wallet: payment.payer || null, amount_usdc: amount, tx_signature: null, status: 'PAYMENT_INVALID', latency_ms: Date.now() - startedAt, reason: payment.error ?? 'Payment verification failed.' })
+    await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer || null, amount_usdc: amount, tx_signature: null, status: 'PAYMENT_INVALID', latency_ms: Date.now() - startedAt, reason: payment.error ?? 'Payment verification failed.' })
     return NextResponse.json({ error: payment.error ?? 'Payment verification failed.' }, { status: 402 })
   }
 
-  const claim = await claimPaymentSignature(signature, payment.payer, amount, endpoint, nonce)
+  const claim = await claimPaymentSignature(signature, payment.payer, amount, paymentEndpoint, nonce)
   if (claim === 'replayed') {
     return NextResponse.json({ error: 'This transaction signature has already been used.' }, { status: 409 })
   }
@@ -126,7 +127,7 @@ export async function POST(request: Request, { params }: Params) {
       })
       if (!upstream.ok) throw new Error(`Firecrawl returned ${upstream.status}.`)
       const result = await upstream.json()
-      await logGatewayEvent({ endpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
+      await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
       return NextResponse.json({ ...result, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } })
     }
 
@@ -138,11 +139,11 @@ export async function POST(request: Request, { params }: Params) {
     })
     if (!upstream.ok) throw new Error(`ElevenLabs returned ${upstream.status}.`)
     const audio = Buffer.from(await upstream.arrayBuffer()).toString('base64')
-    await logGatewayEvent({ endpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
+    await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'PAID_200', latency_ms: Date.now() - startedAt, reason: null })
     return NextResponse.json({ audio: `data:audio/mpeg;base64,${audio}`, payment: { signature, explorerUrl: getSolanaExplorerUrl(signature) } })
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'Upstream provider failed.'
-    await logGatewayEvent({ endpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'FAILED_502', latency_ms: Date.now() - startedAt, reason })
+    await logGatewayEvent({ endpoint: paymentEndpoint, payer_wallet: payment.payer, amount_usdc: amount, tx_signature: signature, status: 'FAILED_502', latency_ms: Date.now() - startedAt, reason })
     return NextResponse.json({ error: 'The paid request could not be completed. Contact the publisher with the transaction signature.', txSignature: signature, explorerUrl: getSolanaExplorerUrl(signature) }, { status: 502 })
   }
 }
