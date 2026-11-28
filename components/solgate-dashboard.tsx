@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import useSWR from 'swr'
 import {
-  Activity, ArrowDownRight, ArrowUpRight, AudioLines, Check, ChevronDown, CircleHelp,
+  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, AudioLines, Check, ChevronDown,
   Clock3, Copy, ExternalLink, Globe2, LockKeyhole, Play, Radio, ShieldAlert,
   Presentation, ShieldCheck, Sparkles, Terminal, Waves, X,
 } from 'lucide-react'
@@ -520,10 +520,10 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
         </a>
         <div className="topbar-center"><span className="live-dot" /> Solana Devnet <span className="network-chevron"><ChevronDown size={13} /></span></div>
         <div className="topbar-actions">
-          <div className="wallet-pill" title={merchantWallet || 'Set NEXT_PUBLIC_MERCHANT_WALLET'} data-tour-highlight={tourHighlight('wallet')}>
+          <div className="wallet-pill" title={merchantWallet || 'Local demo mode · Solana Devnet'} data-tour-highlight={tourHighlight('wallet')}>
             <span className="wallet-indicator" />
             <span className="wallet-label">Merchant</span>
-            <span className="wallet-address">{compactWallet(merchantWallet)}</span>
+            <span className={`wallet-address${merchantWallet ? '' : ' wallet-demo'}`}>{merchantWallet ? compactWallet(merchantWallet) : 'Demo Devnet Ready'}</span>
             <button className="icon-button copy-button" aria-label="Copy merchant wallet" onClick={copyWallet} disabled={!merchantWallet}>
               {copied ? <Check size={14} /> : <Copy size={14} />}
             </button>
@@ -532,21 +532,38 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
         </div>
       </header>
 
-      <section className="intro" id="overview">
-        <div className="eyebrow"><span className="eyebrow-line" /> PAYMENT INFRASTRUCTURE FOR AUTONOMOUS AGENTS</div>
-        <div className="intro-row">
-          <div>
-            <h1>Commerce for <span>machine speed.</span></h1>
-            <p>Pay-per-call APIs with a deterministic spending firewall. No keys to leak. No runaway agent spend.</p>
+      <section className="panel-section section-intro" id="overview">
+        <div className="intro">
+          <div className="eyebrow"><span className="eyebrow-line" /> PAYMENT INFRASTRUCTURE FOR AUTONOMOUS AGENTS</div>
+          <div className="intro-row">
+            <div className="intro-lead">
+              <h1>Commerce for <span>machine speed.</span></h1>
+              <p>Pay-per-call APIs with a deterministic spending firewall. No keys to leak. No runaway agent spend.</p>
+              <div className="intro-links">
+                <a className="docs-link" href="/.well-known/x402.json" target="_blank" rel="noreferrer" data-tour-highlight={tourHighlight('discovery')}>x402 discovery <ExternalLink size={14} /></a>
+                <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
+                <button className="sdk-button" type="button" onClick={openSdkModal} data-tour-highlight={tourHighlight('sdk')}>Developer SDK <ExternalLink size={14} /></button>
+              </div>
+            </div>
+            <aside className="intro-brief" aria-label="Live protocol status">
+              <div className="brief-head">
+                <span className="section-kicker"><Radio size={13} /> LIVE PROTOCOL STATUS</span>
+                <span className="brief-badge"><span className="live-dot" /> Live</span>
+              </div>
+              <dl className="brief-specs">
+                <div><dt>Network</dt><dd>Solana Devnet · USDC</dd></div>
+                <div><dt>Settlement</dt><dd>HTTP 402 · $0.01/call</dd></div>
+                <div><dt>Guardrail</dt><dd>$0.05/call hard cap</dd></div>
+                <div><dt>Protocol</dt><dd>x402 discovery</dd></div>
+                <div><dt>Firewall</dt><dd>$0.05 / call ceiling</dd></div>
+              </dl>
+            </aside>
           </div>
-          <div className="intro-links">
-            <a className="docs-link" href="/.well-known/x402.json" target="_blank" rel="noreferrer" data-tour-highlight={tourHighlight('discovery')}>x402 discovery <ExternalLink size={14} /></a>
-            <a className="docs-link" href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={14} /></a>
-            <button className="sdk-button" type="button" onClick={openSdkModal} data-tour-highlight={tourHighlight('sdk')}>Developer SDK <Terminal size={13} /></button>
-          </div>
+          <a className="scroll-cue" href="#work"><span>Scroll · live playground</span><ChevronDown size={14} /></a>
         </div>
       </section>
 
+      <section className="panel-section section-work" id="work" aria-label="Agent playground and publisher telemetry">
       <div className="main-grid">
         <section className="panel playground-panel" aria-labelledby="playground-title" data-tour-highlight={tourHighlight('playground')}>
           <div className="panel-heading">
@@ -611,12 +628,12 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
 
         <section className="telemetry-column" aria-label="Publisher analytics" data-tour-highlight={tourHighlight('telemetry')}>
           <div className="telemetry-header"><div className="revenue-heading"><div><div className="section-kicker"><Radio size={13} /> PUBLISHER TELEMETRY</div><h2>Revenue &amp; policy</h2></div><div className="currency-switch" role="group" aria-label="Display currency" data-tour-highlight={tourHighlight('currency')}><button type="button" aria-pressed={currency === 'USD'} disabled={tourActive} onClick={() => setCurrency('USD')}>USD</button><button type="button" aria-pressed={currency === 'INR'} disabled={tourActive} onClick={() => setCurrency('INR')}>INR</button></div></div><span className="refresh-label"><span className="live-dot" /> LIVE</span></div>
-          {(error || (metrics && metrics.storage !== 'supabase')) && <div className="inline-notice"><CircleHelp size={14} /> {error ? 'Metrics request failed; showing the server memory fallback.' : 'Telemetry is using the server memory fallback; durable audit logging requires Supabase.'}</div>}
+          {(metrics || error) && <div className={`storage-pill ${metrics?.storage === 'supabase' ? 'storage-live' : ''}`}><span className="storage-dot" />{metrics?.storage === 'supabase' ? 'Storage: Supabase Live' : 'Storage: In-Memory Session'}</div>}
           <div className="stat-grid">
-            <article className="stat-card stat-revenue"><div className="stat-top"><span>Total earned</span><span className="stat-icon"><ArrowUpRight size={14} /></span></div><div className="stat-value">{currency === 'USD' ? <>${(metrics?.totalRevenueUsdc ?? 0).toFixed(2)}<small>USDC</small></> : <>₹{((metrics?.totalRevenueUsdc ?? 0) * 84.5).toFixed(2)}<small>INR</small></>}</div><div className="stat-caption">Lifetime settled revenue · 1 USDC = ₹84.50</div><div className="stat-sparkline spark-revenue"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
-            <article className="stat-card"><div className="stat-top"><span>Paid calls</span><span className="stat-icon"><Check size={14} /></span></div><div className="stat-value">{metrics?.totalPaidCalls ?? 0}</div><div className="stat-caption">Successful HTTP 200s</div><div className="stat-sparkline"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
-            <article className="stat-card stat-blocked"><div className="stat-top"><span>Blocked attacks</span><span className="stat-icon"><ShieldAlert size={14} /></span></div><div className="stat-value">{metrics?.totalBlockedCalls ?? 0}</div><div className="stat-caption">Rejected before signing</div><div className="stat-sparkline spark-danger"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
-            <article className="stat-card"><div className="stat-top"><span>402 → 200</span><span className="stat-icon"><ArrowDownRight size={14} /></span></div><div className="stat-value">{conversion.toFixed(0)}<small>%</small></div><div className="stat-caption">Challenge conversion</div><div className="stat-sparkline spark-violet"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
+            <article className="stat-card stat-revenue"><div className="stat-top"><span>Total earned</span><span className="stat-icon"><ArrowUpRight size={14} /></span></div><div className="stat-value">{currency === 'USD' ? <>${(metrics?.totalRevenueUsdc ?? 0).toFixed(2)}<small>USDC</small></> : <>₹{((metrics?.totalRevenueUsdc ?? 0) * 84.5).toFixed(2)}<small>INR</small></>}</div><div className="stat-caption">Lifetime settled revenue · 1 USDC = ₹84.50</div><div className={`stat-sparkline spark-revenue${(metrics?.totalRevenueUsdc ?? 0) > 0 ? '' : ' is-zero'}`}><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
+            <article className="stat-card"><div className="stat-top"><span>Paid calls</span><span className="stat-icon"><Check size={14} /></span></div><div className="stat-value">{metrics?.totalPaidCalls ?? 0}</div><div className="stat-caption">Successful HTTP 200s</div><div className={`stat-sparkline${(metrics?.totalPaidCalls ?? 0) > 0 ? '' : ' is-zero'}`}><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
+            <article className="stat-card stat-blocked"><div className="stat-top"><span>Blocked attacks</span><span className="stat-icon"><ShieldAlert size={14} /></span></div><div className="stat-value">{metrics?.totalBlockedCalls ?? 0}</div><div className="stat-caption">Rejected before signing</div><div className={`stat-sparkline spark-danger${(metrics?.totalBlockedCalls ?? 0) > 0 ? '' : ' is-zero'}`}><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
+            <article className="stat-card"><div className="stat-top"><span>402 → 200</span><span className="stat-icon"><ArrowDownRight size={14} /></span></div><div className="stat-value">{conversion.toFixed(0)}<small>%</small></div><div className="stat-caption">Challenge conversion</div><div className={`stat-sparkline spark-violet${(metrics?.totalPaidCalls ?? 0) > 0 ? '' : ' is-zero'}`}><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div></article>
           </div>
           <div className="latency-strip"><span><Clock3 size={14} /> Average paid-call latency</span><strong>{metrics?.avgLatencyMs ?? 0}<small>ms</small></strong><span className="latency-note">provider + settlement</span></div>
           <section className="endpoint-breakdown" aria-labelledby="endpoint-breakdown-title">
@@ -626,22 +643,70 @@ export function SolgateDashboard({ merchantWallet }: { merchantWallet?: string }
             </div>
             <ul className="endpoint-legend">{endpointGroups.map((group) => <li key={group.id}><span className={`endpoint-legend-dot endpoint-${group.id}`} /><span>{group.label}</span><strong>{group.count}</strong></li>)}</ul>
           </section>
-          <div className="audit-panel" ref={auditPanelRef} data-tour-highlight={tourHighlight('audit')}>
-            <div className="audit-heading"><div><div className="section-kicker"><Activity size={13} /> AUDIT TRAIL</div><h3>Recent executions</h3></div><span className="audit-count">{rows.length.toString().padStart(2, '0')} events</span></div>
-            <div className="audit-table-wrap"><table className="audit-table"><thead><tr><th>Endpoint</th><th>Result</th><th>Amount</th><th aria-label="Time" /></tr></thead><tbody>
-              {rows.length === 0 ? <tr><td colSpan={4} className="empty-logs"><span className="empty-icon"><Activity size={17} /></span><strong>No calls yet</strong><span>Paid executions and blocked attempts appear here.</span></td></tr> : rows.map((row, index) => <tr key={index} className={tourTargets.includes('audit') && row.tx_signature ? 'tour-audit-row' : undefined}>
-                <td><span className="endpoint-name">{row.endpoint}</span><span className="endpoint-time">{new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {row.latency_ms}ms</span>{row.payment_nonce && <span className="endpoint-memo">memo {row.payment_nonce.slice(0, 8)}…</span>}</td>
-                <td><span className={`log-badge ${row.status === 'PAID_200' ? 'log-paid' : row.status === 'BLOCKED_403' ? 'log-blocked' : 'log-other'}`}><span />{row.status === 'PAID_200' ? 'PAID 200' : row.status.replace('_', ' ')}</span></td>
-                <td className="amount-cell">${Number(row.amount_usdc).toFixed(2)}</td>
-                <td>{row.tx_signature ? <a className="row-link" href={explorer(row.tx_signature)} target="_blank" rel="noreferrer" aria-label="View transaction on Solana Explorer"><ExternalLink size={13} /></a> : <span className="no-tx">—</span>}</td>
-              </tr>)}</tbody></table></div>
-            <div className="audit-footer"><span>Auto-refresh every 5 seconds</span><a href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={11} /></a></div>
-          </div>
           <div className="policy-note"><span className="policy-shield"><ShieldCheck size={15} /></span><div><strong>Deterministic policy enforcement</strong><p>Allowlisted endpoints only. Maximum $0.05 per call, enforced server-side before payment verification.</p></div><Sparkles size={14} className="policy-spark" /></div>
         </section>
       </div>
+
+      <div className="audit-panel" ref={auditPanelRef} data-tour-highlight={tourHighlight('audit')}>
+        <div className="audit-heading"><div><div className="section-kicker"><Activity size={13} /> AUDIT TRAIL</div><h3>Recent executions</h3></div><span className="audit-count">{rows.length.toString().padStart(2, '0')} events</span></div>
+        <div className="audit-table-wrap"><table className="audit-table"><thead><tr>
+          <th className="col-span-5">Endpoint &amp; timestamp</th>
+          <th className="col-span-3">Status / result</th>
+          <th className="col-span-2 text-right">Amount</th>
+          <th className="col-span-2 text-right">Solana explorer</th>
+        </tr></thead><tbody>
+          {rows.length === 0 ? <tr><td colSpan={4} className="empty-logs col-span-12">
+            <span className="empty-icon"><Activity size={17} /></span>
+            <strong>No calls yet</strong>
+            <span className="empty-hint">Paid executions and blocked attempts appear here.</span>
+            <button className="empty-action" type="button" onClick={runLiveDemoTour} disabled={tourActive || running || e2eRunning}>Run Live Demo Tour <ArrowRight size={13} /></button>
+          </td></tr> : rows.map((row, index) => <tr key={index} className={tourTargets.includes('audit') && row.tx_signature ? 'tour-audit-row' : undefined}>
+            <td className="col-span-5"><span className="endpoint-name">{row.endpoint}</span><span className="endpoint-time">{new Date(row.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} · {row.latency_ms}ms</span>{row.payment_nonce && <span className="endpoint-memo">memo {row.payment_nonce.slice(0, 8)}…</span>}</td>
+            <td className="col-span-3"><span className={`log-badge ${row.status === 'PAID_200' ? 'log-paid' : row.status === 'BLOCKED_403' ? 'log-blocked' : 'log-other'}`}><span />{row.status === 'PAID_200' ? 'PAID 200' : row.status.replace('_', ' ')}</span></td>
+            <td className="col-span-2 text-right amount-cell">${Number(row.amount_usdc).toFixed(2)}</td>
+            <td className="col-span-2 text-right">{row.tx_signature ? <a className="row-link" href={explorer(row.tx_signature)} target="_blank" rel="noreferrer" aria-label="View transaction on Solana Explorer"><ExternalLink size={13} /></a> : <span className="no-tx">—</span>}</td>
+          </tr>)}</tbody></table></div>
+        <div className="audit-footer"><span>Auto-refresh every 5 seconds</span><a href="/api/metrics" target="_blank" rel="noreferrer">Metrics API <ExternalLink size={11} /></a></div>
+      </div>
+      </section>
+
+      <section className="panel-section section-details" id="about" aria-labelledby="details-title">
+        <div className="details-body">
+          <div className="details-head">
+            <div className="section-kicker"><Sparkles size={13} /> UNDER THE HOOD</div>
+            <h2 id="details-title">How the gateway <span>is built.</span></h2>
+          </div>
+
+          <section className="summary" aria-label="Architecture summary">
+        <div className="summary-item">
+          <span className="summary-icon"><Radio size={14} /></span>
+          <div className="summary-copy"><strong>x402 HTTP micropayments</strong><span>HTTP 402 · $0.01 USDC / call · Solana Devnet</span></div>
+        </div>
+        <div className="summary-item">
+          <span className="summary-icon"><ShieldCheck size={14} /></span>
+          <div className="summary-copy"><strong>Deterministic spending firewall</strong><span>$0.05 / call hard cap · rejected before signing</span></div>
+        </div>
+        <div className="summary-item">
+          <span className="summary-icon"><Terminal size={14} /></span>
+          <div className="summary-copy"><strong>Monetized MCP surface</strong><span><code>/api/mcp</code> · withSolGate · solgateFetch</span></div>
+        </div>
+      </section>
+
+          <dl className="details-table">
+            <div><dt>Discovery</dt><dd>/.well-known/x402.json</dd></div>
+            <div><dt>Middleware</dt><dd>withSolGate · 3 lines</dd></div>
+            <div><dt>Client</dt><dd>solgateFetch · auto x402 retry</dd></div>
+            <div><dt>MCP server</dt><dd>/api/mcp · JSON-RPC</dd></div>
+            <div><dt>Replay guard</dt><dd>409 on duplicate nonce</dd></div>
+            <div><dt>Telemetry</dt><dd>Supabase audit · USD / INR &#8377;84.50</dd></div>
+            <div><dt>Conversion</dt><dd>402 &rarr; 200 tracked live</dd></div>
+            <div><dt>Verification</dt><dd>Clickable Solana Explorer links</dd></div>
+          </dl>
+        </div>
+
+        <footer className="footer"><span>© 2026 SolGate</span><span>Built on Solana Devnet <span className="footer-dot" /></span><a href="/.well-known/x402.json" target="_blank" rel="noreferrer">x402</a><a href="https://explorer.solana.com/?cluster=devnet" target="_blank" rel="noreferrer">Devnet</a></footer>
+      </section>
       {(tourActive || tourOutcome !== null) && <LiveDemoTourBanner stageNumber={tourStageIndex + 1} stageCount={liveTourStages.length} title={tourView.title} description={tourView.description} status={tourView.status} finished={tourOutcome !== null} onStop={stopLiveDemoTour} />}
-      <footer className="footer"><span>© 2026 SolGate</span><span>Built on Solana Devnet <span className="footer-dot" /> x402 payment protocol</span><a href="/.well-known/x402.json" target="_blank" rel="noreferrer">x402 service manifest <ExternalLink size={11} /></a><a href="https://explorer.solana.com/?cluster=devnet" target="_blank" rel="noreferrer">Network explorer <ExternalLink size={11} /></a></footer>
       {sdkOpen && <div className="sdk-overlay" onClick={() => setSdkOpen(false)} onKeyDown={(event) => { if (event.key === 'Escape') setSdkOpen(false) }}>
         <section className="sdk-modal" role="dialog" aria-modal="true" aria-labelledby="sdk-modal-title" onClick={(event) => event.stopPropagation()}>
           <div className="sdk-modal-header"><div><div className="section-kicker"><Terminal size={13} /> SOLGATE SDK</div><h2 id="sdk-modal-title">Protect your Next.js routes</h2><p>Add pay-per-call access and a deterministic spend cap to your API.</p></div><button className="sdk-modal-close" type="button" aria-label="Close Developer SDK dialog" onClick={() => setSdkOpen(false)}><X size={15} /></button></div>
