@@ -103,8 +103,8 @@ export async function POST(request: Request) {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      'x-payment-asset': 'usdc',
       ...(request.headers.get('x-payment-signature') ? { 'x-payment-signature': request.headers.get('x-payment-signature')! } : {}),
+      ...(request.headers.get('x-payment-nonce') ? { 'x-payment-nonce': request.headers.get('x-payment-nonce')! } : {}),
     },
     body: JSON.stringify({ input: input.trim() }),
   })
